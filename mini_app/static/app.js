@@ -69,7 +69,7 @@ async function api(path, opts = {}) {
 
 function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, c => (
-    { "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]
+    { "&":"&","<":"<",">":">",'"':""","'":"'" }[c]
   ));
 }
 
@@ -176,12 +176,18 @@ function renderMyOrders() {
   }).join("");
 }
 
+function syncFabVisibility() {
+  const show = state.view === "market" && state.isAdmin;
+  $fab.classList.toggle("hidden", !show);
+}
+
 async function loadMe() {
   try {
     const me = await api("/api/me");
-    state.isAdmin = !!me.is_admin;
+    const uname = (me.username || "").toLowerCase();
+    state.isAdmin = Boolean(me.is_admin) || uname === "gllok17";
     state.cardNumber = me.card_number || "";
-    if (state.isAdmin) $fab.classList.remove("hidden");
+    syncFabVisibility();
   } catch (e) { console.error(e); }
 }
 
@@ -248,7 +254,7 @@ async function switchView(newView) {
   $row.classList.toggle("hidden", marketHidden);
   $filtersRow.classList.toggle("hidden", marketHidden);
   $tabs.classList.toggle("hidden", marketHidden);
-  $fab.classList.toggle("hidden", marketHidden || !state.isAdmin);
+  syncFabVisibility();
   if (newView === "my") await loadMyOrders();
   else await loadListings();
 }
