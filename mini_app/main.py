@@ -77,16 +77,38 @@ def verify_init_data(init_data: str) -> dict | None:
 
 def get_user(x_telegram_init_data: str = Header(default="")) -> dict | None:
     if DEBUG and not x_telegram_init_data:
+        logging.warning("[get_user] DEBUG fallback: пустой initData, отдаю синтетического админа")
         return {"id": 0, "username": ADMIN_USERNAME, "first_name": "DEBUG"}
-    return verify_init_data(x_telegram_init_data)
+    user = verify_init_data(x_telegram_init_data)
+    if user is None and x_telegram_init_data:
+        logging.warning(
+            "[get_user] initData присутствует, но подпись не сошлась. "
+            "Проверь BOT_TOKEN (тот же бот, что открывает WebApp)."
+        )
+    return user
 
 
 def is_admin(user: dict | None) -> bool:
     if not user:
         return False
-    if DEBUG and user.get("id") == 0:
+
+    username = (user.get("username") or "").strip().lstrip("@").lower()
+    uid      = user.get("id")
+
+    if username and username == ADMIN_USERNAME:
+        logging.info(f"[is_admin] OK username=@{username} id={uid}")
         return True
-    return (user.get("username") or "").lower() == ADMIN_USERNAME.lower()
+
+    # Фолбэк только в DEBUG и только для синтетического пользователя
+    if DEBUG and uid == 0:
+        logging.info("[is_admin] OK debug fallback (id=0)")
+        return True
+
+    logging.info(
+        f"[is_admin] DENY username={username!r} id={uid} "
+        f"(ожидается ADMIN_USERNAME={ADMIN_USERNAME!r})"
+    )
+    return False
 
 
 async def run_bot():
@@ -100,7 +122,7 @@ async def run_bot():
     @dp.message(CommandStart())
     async def cmd_start(msg: Message):
         uname = (msg.from_user.username or "").lower()
-        if uname == ADMIN_USERNAME.lower() and msg.from_user.id:
+        if uname == ADMIN_USERNAME and msg.from_user.id:
             await database.set_setting("owner_id", str(msg.from_user.id))
             logging.info(f"Owner id saved: {msg.from_user.id}")
 
@@ -151,6 +173,25 @@ async def api_me(x_telegram_init_data: str = Header(default="")):
         "username": user.get("username") if user else None,
         "is_admin": admin,
         "card_number": CARD_NUMBER,
+    }
+
+
+@app.get("/api/debug/whoami")
+async def api_whoami(x_telegram_init_data: str = Header(default="")):
+    """
+    Диагностика: открой в WebApp https://твой-домен/api/debug/whoami
+    Показывает, что именно ломается при проверке админа.
+    """
+    raw = verify_init_data(x_telegram_init_data)
+    return {
+        "has_header": bool(x_telegram_init_data),
+        "header_len": len(x_telegram_init_data or ""),
+        "verified": raw is not None,
+        "user": raw,
+        "admin_username_expected": ADMIN_USERNAME,
+        "is_admin": is_admin(raw),
+        "debug": DEBUG,
+        "bot_token_len": len(BOT_TOKEN),
     }
 
 
@@ -347,4 +388,43 @@ async def api_create_listing(
                 status_code=400,
                 detail="Ссылка должна быть вида https://t.me/nft/<slug>",
             )
-        preview_url = f"
+        preview_url = f"https://nft.fragment.com/gift/{slug}.medium.jpg"
+        animation_url = f"https://nft.fragment.com/gift/{slug}.lottie.json"
+
+    owner_username = (user or {}).get("username") or f"id{(user or {}).get('id', 0)}"
+    listing_id = await database.add_listing(
+        owner_id=(user or {}).get("id"),
+        owner_username=owner_username,
+        title=title.strip(),
+        number=number.strip().lstrip("#"),
+        nft_link=nft_link.strip() if nft_link else None,
+        preview_url=preview_url,
+        animation_url=animation_url,
+        kind=kind,
+        category=category,
+        price=price,
+        rental_days=rental_days if kind == "rent" else None,
+        collection=collection.strip() if collection else None,
+        background=background.strip() if background else None,
+        symbol=symbol.strip() if symbol else None,
+        number_value=number_value.strip() if number_value else None,
+    )
+    return {"id": listing_id, "ok": True}
+
+
+@app.delete("/api/listings/{listing_id}")
+async def api_delete_listing(
+    listing_id: int,
+    x_telegram_init_data: str = Header(default=""),
+):
+    user = get_user(x_telegram_init_data)
+    if not is_admin(user):
+        raise HTTPException(status_code=403, detail="Только владелец")
+    ok = await database.delete_listing(listing_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Не найдено")
+    return {"ok": True}
+
+
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+app.mount("/uploads", StaticFiles(directory=UPLOADS_DIR), name="uploads")
