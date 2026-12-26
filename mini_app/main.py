@@ -77,38 +77,16 @@ def verify_init_data(init_data: str) -> dict | None:
 
 def get_user(x_telegram_init_data: str = Header(default="")) -> dict | None:
     if DEBUG and not x_telegram_init_data:
-        logging.warning("[get_user] DEBUG fallback: пустой initData, отдаю синтетического админа")
         return {"id": 0, "username": ADMIN_USERNAME, "first_name": "DEBUG"}
-    user = verify_init_data(x_telegram_init_data)
-    if user is None and x_telegram_init_data:
-        logging.warning(
-            "[get_user] initData присутствует, но подпись не сошлась. "
-            "Проверь BOT_TOKEN (тот же бот, что открывает WebApp)."
-        )
-    return user
+    return verify_init_data(x_telegram_init_data)
 
 
 def is_admin(user: dict | None) -> bool:
     if not user:
         return False
-
-    username = (user.get("username") or "").strip().lstrip("@").lower()
-    uid      = user.get("id")
-
-    if username and username == ADMIN_USERNAME:
-        logging.info(f"[is_admin] OK username=@{username} id={uid}")
+    if DEBUG and user.get("id") == 0:
         return True
-
-    # Фолбэк только в DEBUG и только для синтетического пользователя
-    if DEBUG and uid == 0:
-        logging.info("[is_admin] OK debug fallback (id=0)")
-        return True
-
-    logging.info(
-        f"[is_admin] DENY username={username!r} id={uid} "
-        f"(ожидается ADMIN_USERNAME={ADMIN_USERNAME!r})"
-    )
-    return False
+    return (user.get("username") or "").lower() == ADMIN_USERNAME.lower()
 
 
 async def run_bot():
@@ -122,7 +100,7 @@ async def run_bot():
     @dp.message(CommandStart())
     async def cmd_start(msg: Message):
         uname = (msg.from_user.username or "").lower()
-        if uname == ADMIN_USERNAME and msg.from_user.id:
+        if uname == ADMIN_USERNAME.lower() and msg.from_user.id:
             await database.set_setting("owner_id", str(msg.from_user.id))
             logging.info(f"Owner id saved: {msg.from_user.id}")
 
@@ -173,25 +151,6 @@ async def api_me(x_telegram_init_data: str = Header(default="")):
         "username": user.get("username") if user else None,
         "is_admin": admin,
         "card_number": CARD_NUMBER,
-    }
-
-
-@app.get("/api/debug/whoami")
-async def api_whoami(x_telegram_init_data: str = Header(default="")):
-    """
-    Диагностика: открой в WebApp https://твой-домен/api/debug/whoami
-    Показывает, что именно ломается при проверке админа.
-    """
-    raw = verify_init_data(x_telegram_init_data)
-    return {
-        "has_header": bool(x_telegram_init_data),
-        "header_len": len(x_telegram_init_data or ""),
-        "verified": raw is not None,
-        "user": raw,
-        "admin_username_expected": ADMIN_USERNAME,
-        "is_admin": is_admin(raw),
-        "debug": DEBUG,
-        "bot_token_len": len(BOT_TOKEN),
     }
 
 
