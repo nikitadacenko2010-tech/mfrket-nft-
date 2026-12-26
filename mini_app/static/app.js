@@ -181,13 +181,8 @@ async function loadMe() {
     const me = await api("/api/me");
     state.isAdmin = !!me.is_admin;
     state.cardNumber = me.card_number || "";
-    console.log("[me]", me, "| initData.length =", initData.length);
-    if (state.isAdmin) {
-      $fab.classList.remove("hidden");
-    } else {
-      $fab.classList.add("hidden");
-    }
-  } catch (e) { console.error("[loadMe] error:", e); }
+    if (state.isAdmin) $fab.classList.remove("hidden");
+  } catch (e) { console.error(e); }
 }
 
 async function loadFilters() {
