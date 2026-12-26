@@ -81,12 +81,29 @@ def get_user(x_telegram_init_data: str = Header(default="")) -> dict | None:
     return verify_init_data(x_telegram_init_data)
 
 
+# ⬇⬇⬇ ЗАМЕНИЛ ТОЛЬКО ЭТУ ФУНКЦИЮ ⬇⬇⬇
 def is_admin(user: dict | None) -> bool:
     if not user:
+        logging.warning("[is_admin] DENY: user is None (initData не прошёл проверку)")
         return False
-    if DEBUG and user.get("id") == 0:
+
+    username = (user.get("username") or "").strip().lstrip("@").lower()
+    uid = user.get("id")
+
+    if username and username == ADMIN_USERNAME:
+        logging.info(f"[is_admin] OK @{username} id={uid}")
         return True
-    return (user.get("username") or "").lower() == ADMIN_USERNAME.lower()
+
+    if DEBUG and uid == 0:
+        logging.info("[is_admin] OK debug fallback id=0")
+        return True
+
+    logging.warning(
+        f"[is_admin] DENY username={username!r} id={uid} "
+        f"(ожидается {ADMIN_USERNAME!r})"
+    )
+    return False
+# ⬆⬆⬆ КОНЕЦ ЗАМЕНЫ ⬆⬆⬆
 
 
 async def run_bot():
@@ -152,6 +169,23 @@ async def api_me(x_telegram_init_data: str = Header(default="")):
         "is_admin": admin,
         "card_number": CARD_NUMBER,
     }
+
+
+# ⬇⬇⬇ НОВЫЙ ЭНДПОИНТ (добавил только это) ⬇⬇⬇
+@app.get("/api/debug/whoami")
+async def api_whoami(x_telegram_init_data: str = Header(default="")):
+    """Диагностика. Открой https://твой-домен/api/debug/whoami в WebApp."""
+    raw = verify_init_data(x_telegram_init_data)
+    return {
+        "has_header": bool(x_telegram_init_data),
+        "verified": raw is not None,
+        "user": raw,
+        "admin_username_expected": ADMIN_USERNAME,
+        "is_admin": is_admin(raw),
+        "debug": DEBUG,
+        "bot_token_len": len(BOT_TOKEN),
+    }
+# ⬆⬆⬆ КОНЕЦ НОВОГО ЭНДПОИНТА ⬆⬆⬆
 
 
 @app.get("/api/my-orders")
