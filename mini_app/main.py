@@ -347,43 +347,4 @@ async def api_create_listing(
                 status_code=400,
                 detail="Ссылка должна быть вида https://t.me/nft/<slug>",
             )
-        preview_url = f"https://nft.fragment.com/gift/{slug}.medium.jpg"
-        animation_url = f"https://nft.fragment.com/gift/{slug}.lottie.json"
-
-    owner_username = (user or {}).get("username") or f"id{(user or {}).get('id', 0)}"
-    listing_id = await database.add_listing(
-        owner_id=(user or {}).get("id"),
-        owner_username=owner_username,
-        title=title.strip(),
-        number=number.strip().lstrip("#"),
-        nft_link=nft_link.strip() if nft_link else None,
-        preview_url=preview_url,
-        animation_url=animation_url,
-        kind=kind,
-        category=category,
-        price=price,
-        rental_days=rental_days if kind == "rent" else None,
-        collection=collection.strip() if collection else None,
-        background=background.strip() if background else None,
-        symbol=symbol.strip() if symbol else None,
-        number_value=number_value.strip() if number_value else None,
-    )
-    return {"id": listing_id, "ok": True}
-
-
-@app.delete("/api/listings/{listing_id}")
-async def api_delete_listing(
-    listing_id: int,
-    x_telegram_init_data: str = Header(default=""),
-):
-    user = get_user(x_telegram_init_data)
-    if not is_admin(user):
-        raise HTTPException(status_code=403, detail="Только владелец")
-    ok = await database.delete_listing(listing_id)
-    if not ok:
-        raise HTTPException(status_code=404, detail="Не найдено")
-    return {"ok": True}
-
-
-app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
-app.mount("/uploads", StaticFiles(directory=UPLOADS_DIR), name="uploads")
+        preview_url = f"
