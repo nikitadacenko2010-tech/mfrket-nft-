@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>MARKETAPP</title>
+<link rel="stylesheet" href="/static/style.css?v=4" />
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/lottie-web/5.12.2/lottie.min.js"></script>
+</head>
+<body>
+
+<div class="app">
+  <header class="head">
+    <h1 class="brand">MARKETAPP<span class="dot">.</span></h1>
+    <p class="sub">Аренда и покупка NFT, номеров и юзернеймов</p>
+  </header>
+
+  <nav class="tabs" id="tabs">
+    <button class="tab active" data-category="nft">NFT-подарки</button>
+    <button class="tab" data-category="number">Номера</button>
+    <button class="tab" data-category="username">Юзернеймы</button>
+  </nav>
+
+  <div class="row">
+    <div class="seg">
+      <button class="seg-btn active" data-kind="rent">Аренда</button>
+      <button class="seg-btn" data-kind="sale">Покупка</button>
+    </div>
+    <div class="search">
+      <span>🔍</span>
+      <input id="search" type="text" placeholder="Поиск" />
+    </div>
+  </div>
+
+  <div class="filters-row">
+    <button class="sort-btn" id="sort-btn" title="Сортировка">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M3 6h18M6 12h12M10 18h4"/>
+      </svg>
+    </button>
+    <div class="filters" id="filters"></div>
+  </div>
+
+  <main id="grid" class="grid"></main>
+
+  <div id="empty" class="empty hidden">Товара нет</div>
+
+  <footer class="bottomnav">
+    <button class="bn active" id="nav-market">🛒 Маркет</button>
+    <button class="bn" id="nav-my">📦 Мои аренды</button>
+  </footer>
+
+  <button id="fab" class="fab hidden" title="Добавить">+</button>
+</div>
+
+<div id="sheet-overlay" class="sheet-overlay hidden">
+  <div id="sheet" class="sheet">
+    <div class="sheet-grab"></div>
+    <div class="sheet-head">
+      <h3 id="sheet-title">Фильтр</h3>
+      <button id="sheet-close" class="close">×</button>
+    </div>
+    <div class="sheet-body" id="sheet-body"></div>
+    <div class="sheet-foot">
+      <button id="sheet-reset" class="btn-ghost">Сбросить</button>
+      <button id="sheet-apply" class="btn-primary">Применить</button>
+    </div>
+  </div>
+</div>
+
+<div id="detail-modal" class="modal hidden">
+  <div class="modal-card" id="detail-card">
+    <div id="detail-body"></div>
+  </div>
+</div>
+
+<div id="modal" class="modal hidden">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h2>Добавить товар</h2>
+      <button id="close-modal" class="close">×</button>
+    </div>
+    <form id="add-form" class="form">
+
+      <label class="field">
+        <span>Что продаём?</span>
+        <select name="category" id="category-select">
+          <option value="nft">NFT-подарок</option>
+          <option value="number">Номер</option>
+          <option value="username">Юзернейм</option>
+        </select>
+      </label>
+
+      <div id="nft-fields">
+        <label class="field">
+          <span>Ссылка на NFT</span>
+          <input type="text" name="nft_link" placeholder="https://t.me/nft/plushpepe-1" />
+        </label>
+        <label class="field">
+          <span>Коллекция</span>
+          <input type="text" name="collection" placeholder="Snake Boxes" />
+        </label>
+        <label class="field">
+          <span>Название (модель)</span>
+          <input type="text" name="title" placeholder="Desk Calendar" />
+        </label>
+        <label class="field">
+          <span>Номер</span>
+          <input type="text" name="number" placeholder="77637" />
+        </label>
+        <label class="field">
+          <span>Символ</span>
+          <input type="text" name="symbol" placeholder="Snake" />
+        </label>
+        <label class="field">
+          <span>Фон</span>
+          <input type="text" name="background" placeholder="Black" value="Black" />
+        </label>
+      </div>
+
+      <div id="number-fields" class="hidden">
+        <label class="field">
+          <span>Номер (значение)</span>
+          <input type="text" name="number_value" placeholder="+888 0104 9357" />
+        </label>
+        <label class="field">
+          <span>Название</span>
+          <input type="text" name="title_number" placeholder="Красивый номер" />
+        </label>
+      </div>
+
+      <div id="username-fields" class="hidden">
+        <label class="field">
+          <span>Юзернейм</span>
+          <input type="text" name="username_value" placeholder="@nickname" />
+        </label>
+      </div>
+
+      <label class="field">
+        <span>Тип</span>
+        <select name="kind" id="kind-select">
+          <option value="rent">Аренда</option>
+          <option value="sale">Продажа</option>
+        </select>
+      </label>
+
+      <label class="field">
+        <span>Цена, ₽</span>
+        <input type="number" name="price" min="1" step="1" placeholder="32" required />
+      </label>
+
+      <label class="field" id="days-field">
+        <span>Срок аренды, дней</span>
+        <input type="number" name="rental_days" min="1" value="30" />
+      </label>
+
+      <button type="submit" class="submit">Опубликовать</button>
+      <div id="form-error" class="form-error hidden"></div>
+    </form>
+  </div>
+</div>
+
+<script src="/static/app.js?v=4"></script>
+</body>
+</html>
