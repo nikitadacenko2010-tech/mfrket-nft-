@@ -181,8 +181,13 @@ async function loadMe() {
     const me = await api("/api/me");
     state.isAdmin = !!me.is_admin;
     state.cardNumber = me.card_number || "";
-    if (state.isAdmin) $fab.classList.remove("hidden");
-  } catch (e) { console.error(e); }
+    console.log("[me]", me, "| initData.length =", initData.length);
+    if (state.isAdmin) {
+      $fab.classList.remove("hidden");
+    } else {
+      $fab.classList.add("hidden");
+    }
+  } catch (e) { console.error("[loadMe] error:", e); }
 }
 
 async function loadFilters() {
@@ -1137,6 +1142,69 @@ $catSel.addEventListener("change", () => {
   document.getElementById("username-fields").classList.toggle("hidden", c !== "username");
 });
 
+/* ─────────── АВТОЗАПОЛНЕНИЕ ПО ССЫЛКЕ НА NFT ─────────── */
+
+let nftLinkTimer = null;
+
+async function autofillFromNftLink(link) {
+  const val = (link || "").trim();
+  if (!val) return;
+
+  // простенькая проверка, что это ссылка t.me/nft/... или fragment.com/gift/...
+  const m = val.match(/(?:t\.me\/nft|fragment\.com\/gift)\/([A-Za-z0-9_-]+)/);
+  if (!m) return;
+
+  // индикатор — блокируем поля и показываем сообщение
+  const fields = ["title", "number", "collection", "symbol", "background"];
+  const inputs = fields
+    .map(n => $form.querySelector(`[name="${n}"]`))
+    .filter(Boolean);
+  const placeholder = "Загружаю...";
+  const prevPlaceholders = inputs.map(el => el.placeholder);
+  inputs.forEach(el => {
+    el.disabled = true;
+    el.placeholder = placeholder;
+  });
+
+  try {
+    const data = await api("/api/nft-preview?link=" + encodeURIComponent(val));
+    const set = (name, value) => {
+      const el = $form.querySelector(`[name="${name}"]`);
+      if (el && value) {
+        el.value = value;
+        // триггерим change на всякий случай
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    };
+    set("title", data.title);
+    set("number", data.number);
+    set("collection", data.collection);
+    set("symbol", data.symbol);
+    set("background", data.background || "Black");
+  } catch (e) {
+    console.warn("[nft-preview] error:", e);
+  } finally {
+    inputs.forEach((el, i) => {
+      el.disabled = false;
+      el.placeholder = prevPlaceholders[i];
+    });
+  }
+}
+
+// вешаем автозаполнение на поле nft_link
+(function bindNftAutofill() {
+  const linkInput = $form.querySelector('[name="nft_link"]');
+  if (!linkInput) return;
+  linkInput.addEventListener("input", () => {
+    clearTimeout(nftLinkTimer);
+    nftLinkTimer = setTimeout(() => autofillFromNftLink(linkInput.value), 600);
+  });
+  linkInput.addEventListener("blur", () => {
+    clearTimeout(nftLinkTimer);
+    autofillFromNftLink(linkInput.value);
+  });
+})();
+
 $form.addEventListener("submit", async e => {
   e.preventDefault();
   $formErr.classList.add("hidden");
@@ -1161,7 +1229,7 @@ $form.addEventListener("submit", async e => {
     const symbol = (fd.get("symbol") || "").toString().trim();
     const background = (fd.get("background") || "Black").toString().trim() || "Black";
     if (!nft_link) return showErr("Укажи ссылку на NFT");
-    if (!title || !number) return showErr("Заполни название и номер");
+    if (!title || !number) return showErr("Не удалось определить модель/номер — вставь корректную ссылку");
     if (!collection) return showErr("Укажи коллекцию");
     body.append("nft_link", nft_link);
     body.append("title", title);
