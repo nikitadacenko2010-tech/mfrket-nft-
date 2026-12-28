@@ -107,14 +107,50 @@ def is_admin(user: dict | None) -> bool:
 
 
 # ═══════════════════════════════════════════════════════════════
-#  НОВОЕ: парсер метаданных NFT подарков с fragment.com
+#  Парсер метаданных NFT подарков со страницы t.me/nft/<slug>
 # ═══════════════════════════════════════════════════════════════
+
+def _parse_attrs_from_text(text: str) -> dict:
+    """Вытаскивает пары Key: Value для Backdrop / Model / Symbol / Pattern / Collection."""
+    if not text:
+        return {}
+    labels = ["Backdrop", "Model", "Symbol", "Pattern", "Collection"]
+    positions = []
+    for label in labels:
+        for m in re_mod.finditer(rf'\b{label}\b', text, re_mod.IGNORECASE):
+            positions.append((m.start(), m.end(), label.lower()))
+    positions.sort()
+    attrs = {}
+    for i, (start, end, key) in enumerate(positions):
+        next_start = positions[i + 1][0] if i + 1 < len(positions) else len(text)
+        chunk = text[end:next_start]
+        chunk = re_mod.sub(r'^[\s:\-–—]+', '', chunk).strip()
+        chunk = re_mod.sub(r'[\s,;|.\-–—]+$', '', chunk).strip()
+        if chunk and len(chunk) <= 60 and key not in attrs:
+            attrs[key] = chunk
+    return attrs
+
+
+def _apply_attrs(result: dict, attrs: dict):
+    if not attrs:
+        return
+    if attrs.get("model") and not result["title"]:
+        result["title"] = attrs["model"]
+        result["model"] = attrs["model"]
+    if attrs.get("collection") and not result["collection"]:
+        result["collection"] = attrs["collection"]
+    if attrs.get("backdrop") and not result["background"]:
+        result["background"] = attrs["backdrop"]
+    if attrs.get("pattern") and not result["background"]:
+        result["background"] = attrs["pattern"]
+    if attrs.get("symbol") and not result["symbol"]:
+        result["symbol"] = attrs["symbol"]
+
 
 async def fetch_nft_metadata(slug: str) -> dict | None:
     """
-    Возвращает метаданные NFT подарка с fragment.com:
-    title (модель), collection, number, background, symbol,
-    preview_url, animation_url.
+    Тянет метаданные NFT подарка прямо со страницы t.me/nft/<slug>.
+    Никакого fragment.com для парсинга (только CDN для картинки/анимации).
     """
     if not slug:
         return None
@@ -141,8 +177,8 @@ async def fetch_nft_metadata(slug: str) -> dict | None:
         "Accept-Language": "en-US,en;q=0.9",
     }
 
-    url = f"https://fragment.com/gift/{slug}"
-    html = None
+    url = f"https://t.me/nft/{slug}"
+    html_text = None
 
     try:
         async with httpx.AsyncClient(timeout=15, follow_redirects=True) as client:
@@ -150,94 +186,96 @@ async def fetch_nft_metadata(slug: str) -> dict | None:
             if r.status_code != 200:
                 logging.warning(f"[fetch_nft_metadata] status={r.status_code} slug={slug}")
                 return result
-            html = r.text
+            html_text = r.text
     except Exception as e:
         logging.error(f"[fetch_nft_metadata] error slug={slug}: {e}")
         return result
 
-    # ── 1) og:title = "Plush Pepe #1234" или "Plush Pepe #1234 — Fragment"
-    m = re_mod.search(r'<meta[^>]+property=["\']og:title["\'][^>]+content=["\']([^"\']+)["\']', html)
+    # ── 1) og:title: "Plush Pepe #1234"
+    m = re_mod.search(
+        r'<meta[^>]+property=["\']og:title["\'][^>]+content=["\']([^"\']+)["\']',
+        html_text,
+    )
     if m:
-        raw = html_lib.unescape(m.group(1))
-        raw = re_mod.sub(r'\s*[—|·-]\s*Fragment.*$', '', raw).strip()
+        raw = html_lib.unescape(m.group(1)).strip()
         m2 = re_mod.match(r'^(.*?)\s*#(\d+)', raw)
         if m2:
             result["title"] = m2.group(1).strip()
             result["model"] = result["title"]
             result["number"] = m2.group(2)
-            result["collection"] = result["title"]
         else:
             result["title"] = raw
             result["model"] = raw
-            result["collection"] = raw
 
-    # ── 2) og:image — может отличаться от стандартного
-    m = re_mod.search(r'<meta[^>]+property=["\']og:image["\'][^>]+content=["\']([^"\']+)["\']', html)
+    # ── 2) og:image
+    m = re_mod.search(
+        r'<meta[^>]+property=["\']og:image["\'][^>]+content=["\']([^"\']+)["\']',
+        html_text,
+    )
     if m:
         result["preview_url"] = html_lib.unescape(m.group(1))
 
-    # ── 3) JSON-LD
+    # ── 3) og:description — обычно "Model: ..., Backdrop: ..., Symbol: ..."
+    m = re_mod.search(
+        r'<meta[^>]+property=["\']og:description["\'][^>]+content=["\']([^"\']+)["\']',
+        html_text,
+    )
+    if m:
+        desc = html_lib.unescape(m.group(1))
+        _apply_attrs(result, _parse_attrs_from_text(desc))
+
+    # ── 4) tgme_page_description — текст в теле страницы
+    m = re_mod.search(
+        r'<div[^>]+class=["\'][^"\']*tgme_page_description[^"\']*["\'][^>]*>(.*?)</div>',
+        html_text, re_mod.DOTALL,
+    )
+    if m:
+        desc_text = re_mod.sub(r'<[^>]+>', ' ', m.group(1))
+        desc_text = html_lib.unescape(desc_text)
+        _apply_attrs(result, _parse_attrs_from_text(desc_text))
+
+    # ── 5) JSON-LD
     for match in re_mod.finditer(
         r'<script[^>]+type=["\']application/ld\+json["\'][^>]*>(.*?)</script>',
-        html, re_mod.DOTALL,
+        html_text, re_mod.DOTALL,
     ):
         try:
             ld = json.loads(match.group(1))
-            if isinstance(ld, dict) and ld.get("name"):
-                name = ld["name"]
-                m2 = re_mod.match(r'^(.*?)\s*#(\d+)', name)
-                if m2:
-                    if not result["title"]:
+            if isinstance(ld, dict):
+                name = ld.get("name")
+                if name and not result["title"]:
+                    m2 = re_mod.match(r'^(.*?)\s*#(\d+)', str(name))
+                    if m2:
                         result["title"] = m2.group(1).strip()
                         result["model"] = result["title"]
-                        result["collection"] = result["title"]
-                    if not result["number"]:
-                        result["number"] = m2.group(2)
+                        result["number"] = result["number"] or m2.group(2)
+                    else:
+                        result["title"] = str(name)
+                        result["model"] = str(name)
+                desc = ld.get("description")
+                if desc:
+                    _apply_attrs(result, _parse_attrs_from_text(str(desc)))
         except Exception:
             pass
 
-    # ── 4) Атрибуты Model / Backdrop / Symbol из HTML
-    # Ищем строки типа: >Model</...>Plush Pepe<  или  data-attr="Model">...
-    for attr, key in [
-        ("Model", "title"),
-        ("Backdrop", "background"),
-        ("Symbol", "symbol"),
-    ]:
-        # Ключ, потом до 2 тегов, потом значение
-        pat = (
-            rf'>{attr}<[^>]*>(.{{0,200}}?)<'
-            if False
-            else rf'{attr}\s*</[^>]+>\s*<[^>]*>([^<]{{1,60}})<'
-        )
-        m = re_mod.search(pat, html, re_mod.IGNORECASE)
+    # ── 6) фолбэк: ищем в HTML пары "Label ... Value"
+    for attr, key in [("Model", "title"), ("Backdrop", "background"), ("Symbol", "symbol")]:
+        if result.get(key):
+            continue
+        pat = rf'>{attr}<[^>]*>[^<]*<[^>]*>([^<]{{1,60}})<'
+        m = re_mod.search(pat, html_text, re_mod.IGNORECASE)
+        if not m:
+            pat = rf'{attr}\s*</[^>]+>\s*<[^>]*>([^<]{{1,60}})<'
+            m = re_mod.search(pat, html_text, re_mod.IGNORECASE)
         if m:
             val = html_lib.unescape(m.group(1)).strip()
-            if val and not result.get(key):
+            if val:
                 result[key] = val
                 if key == "title":
                     result["model"] = val
-                    if not result["collection"]:
-                        result["collection"] = val
 
-    # ── 5) Фолбэк: ищем более свободно (в одном теге)
-    if not result.get("background"):
-        m = re_mod.search(
-            r'Backdrop[^A-Za-z0-9]{1,10}([A-Za-z][A-Za-z0-9 \t]{1,25})',
-            html,
-        )
-        if m:
-            result["background"] = m.group(1).strip()
-
-    if not result.get("symbol"):
-        m = re_mod.search(
-            r'Symbol[^A-Za-z0-9]{1,10}([A-Za-z][A-Za-z0-9 \t]{1,25})',
-            html,
-        )
-        if m:
-            result["symbol"] = m.group(1).strip()
-
-    # ── 6) Коллекция = модель (обычно так и есть)
-    if result["title"] and not result["collection"]:
+    # ── 7) коллекция = модель (для Telegram-подарков обычно так и есть)
+    if not result["collection"]:
         result["collection"] = result["title"]
 
     logging.info(f"[fetch_nft_metadata] slug={slug} -> {result}")
@@ -324,14 +362,14 @@ async def api_whoami(x_telegram_init_data: str = Header(default="")):
 
 
 # ═══════════════════════════════════════════════════════════════
-#  НОВОЕ: эндпоинт для подтягивания метаданных NFT
+#  Эндпоинт для подтягивания метаданных NFT
 # ═══════════════════════════════════════════════════════════════
 
 @app.get("/api/nft/metadata")
 async def api_nft_metadata(url: str = ""):
     """
     Принимает ссылку на NFT (t.me/nft/... или fragment.com/gift/...)
-    Возвращает подтянутые с fragment.com поля:
+    Возвращает подтянутые с t.me/nft/<slug> поля:
     title, collection, number, background, symbol,
     preview_url, animation_url.
     """
@@ -343,7 +381,7 @@ async def api_nft_metadata(url: str = ""):
         )
     data = await fetch_nft_metadata(slug)
     if not data:
-        raise HTTPException(status_code=502, detail="Не удалось получить данные с Fragment")
+        raise HTTPException(status_code=502, detail="Не удалось получить данные")
     return data
 
 
@@ -544,7 +582,7 @@ async def api_create_listing(
         preview_url = f"https://nft.fragment.com/gift/{slug}.medium.jpg"
         animation_url = f"https://nft.fragment.com/gift/{slug}.lottie.json"
 
-        # ⬇ НОВОЕ: если фронт не подтянул поля — подтянем на бэкенде
+        # Если фронт не подтянул поля — подтянем на бэкенде
         if not title or not number or not collection:
             meta = await fetch_nft_metadata(slug)
             if meta:
