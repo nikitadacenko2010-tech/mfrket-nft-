@@ -1150,9 +1150,33 @@ async function autofillFromNftLink(link) {
   const val = (link || "").trim();
   if (!val) return;
 
-  // простенькая проверка, что это ссылка t.me/nft/... или fragment.com/gift/...
-  const m = val.match(/(?:t\.me\/nft|fragment\.com\/gift)\/([A-Za-z0-9_-]+)/);
+  // Ссылка вида t.me/nft/... или telegram.me/nft/...
+  const m = val.match(/(?:t\.me|telegram\.me)\/nft\/([A-Za-z0-9_-]+)/i);
   if (!m) return;
+
+  const slug = m[1];
+
+  // Из ссылки вида "PlushPepe-12345" достаём модель и номер
+  const dashIdx = slug.lastIndexOf("-");
+  let modelFromUrl = slug;
+  let numberFromUrl = "";
+  if (dashIdx > 0 && /^\d+$/.test(slug.slice(dashIdx + 1))) {
+    modelFromUrl = slug.slice(0, dashIdx);
+    numberFromUrl = slug.slice(dashIdx + 1);
+  }
+
+  // "PlushPepe" → "Plush Pepe" для человекочитаемого заголовка
+  const titleFromUrl = modelFromUrl.replace(/([a-z0-9])([A-Z])/g, "$1 $2");
+
+  // Сразу заполняем то, что можем достать из URL — даже если API не ответит
+  const fillIfEmpty = (name, value) => {
+    const el = $form.querySelector(`[name="${name}"]`);
+    if (!el || !value || el.value) return;
+    el.value = value;
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  fillIfEmpty("title", titleFromUrl);
+  fillIfEmpty("number", numberFromUrl);
 
   // индикатор — блокируем поля и показываем сообщение
   const fields = ["title", "number", "collection", "symbol", "background"];
