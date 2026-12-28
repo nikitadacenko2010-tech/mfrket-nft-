@@ -1167,7 +1167,8 @@ async function autofillFromNftLink(link) {
   });
 
   try {
-    const data = await api("/api/nft-preview?link=" + encodeURIComponent(val));
+    // ── ИСПРАВЛЕНО: правильный URL эндпоинта ──
+    const data = await api("/api/nft/metadata?url=" + encodeURIComponent(val));
     const set = (name, value) => {
       const el = $form.querySelector(`[name="${name}"]`);
       if (el && value) {
@@ -1182,7 +1183,7 @@ async function autofillFromNftLink(link) {
     set("symbol", data.symbol);
     set("background", data.background || "Black");
   } catch (e) {
-    console.warn("[nft-preview] error:", e);
+    console.warn("[nft-metadata] error:", e);
   } finally {
     inputs.forEach((el, i) => {
       el.disabled = false;
