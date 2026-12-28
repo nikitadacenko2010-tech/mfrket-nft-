@@ -3,3 +3,4 @@ uvicorn[standard]
 aiogram>=3.22
 aiosqlite
 python-multipart
+httpx
