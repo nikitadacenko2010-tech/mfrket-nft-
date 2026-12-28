@@ -4,11 +4,13 @@ import hmac
 import html as html_lib
 import json
 import logging
+import re as re_mod
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime
 from urllib.parse import parse_qsl
 
+import httpx
 from fastapi import FastAPI, UploadFile, File, Form, Header, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -104,6 +106,144 @@ def is_admin(user: dict | None) -> bool:
     return False
 
 
+# ═══════════════════════════════════════════════════════════════
+#  НОВОЕ: парсер метаданных NFT подарков с fragment.com
+# ═══════════════════════════════════════════════════════════════
+
+async def fetch_nft_metadata(slug: str) -> dict | None:
+    """
+    Возвращает метаданные NFT подарка с fragment.com:
+    title (модель), collection, number, background, symbol,
+    preview_url, animation_url.
+    """
+    if not slug:
+        return None
+
+    result = {
+        "slug": slug,
+        "title": None,
+        "collection": None,
+        "number": None,
+        "background": None,
+        "symbol": None,
+        "model": None,
+        "preview_url": f"https://nft.fragment.com/gift/{slug}.medium.jpg",
+        "animation_url": f"https://nft.fragment.com/gift/{slug}.lottie.json",
+    }
+
+    headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) "
+            "Chrome/120.0.0.0 Safari/537.36"
+        ),
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.9",
+    }
+
+    url = f"https://fragment.com/gift/{slug}"
+    html = None
+
+    try:
+        async with httpx.AsyncClient(timeout=15, follow_redirects=True) as client:
+            r = await client.get(url, headers=headers)
+            if r.status_code != 200:
+                logging.warning(f"[fetch_nft_metadata] status={r.status_code} slug={slug}")
+                return result
+            html = r.text
+    except Exception as e:
+        logging.error(f"[fetch_nft_metadata] error slug={slug}: {e}")
+        return result
+
+    # ── 1) og:title = "Plush Pepe #1234" или "Plush Pepe #1234 — Fragment"
+    m = re_mod.search(r'<meta[^>]+property=["\']og:title["\'][^>]+content=["\']([^"\']+)["\']', html)
+    if m:
+        raw = html_lib.unescape(m.group(1))
+        raw = re_mod.sub(r'\s*[—|·-]\s*Fragment.*$', '', raw).strip()
+        m2 = re_mod.match(r'^(.*?)\s*#(\d+)', raw)
+        if m2:
+            result["title"] = m2.group(1).strip()
+            result["model"] = result["title"]
+            result["number"] = m2.group(2)
+            result["collection"] = result["title"]
+        else:
+            result["title"] = raw
+            result["model"] = raw
+            result["collection"] = raw
+
+    # ── 2) og:image — может отличаться от стандартного
+    m = re_mod.search(r'<meta[^>]+property=["\']og:image["\'][^>]+content=["\']([^"\']+)["\']', html)
+    if m:
+        result["preview_url"] = html_lib.unescape(m.group(1))
+
+    # ── 3) JSON-LD
+    for match in re_mod.finditer(
+        r'<script[^>]+type=["\']application/ld\+json["\'][^>]*>(.*?)</script>',
+        html, re_mod.DOTALL,
+    ):
+        try:
+            ld = json.loads(match.group(1))
+            if isinstance(ld, dict) and ld.get("name"):
+                name = ld["name"]
+                m2 = re_mod.match(r'^(.*?)\s*#(\d+)', name)
+                if m2:
+                    if not result["title"]:
+                        result["title"] = m2.group(1).strip()
+                        result["model"] = result["title"]
+                        result["collection"] = result["title"]
+                    if not result["number"]:
+                        result["number"] = m2.group(2)
+        except Exception:
+            pass
+
+    # ── 4) Атрибуты Model / Backdrop / Symbol из HTML
+    # Ищем строки типа: >Model</...>Plush Pepe<  или  data-attr="Model">...
+    for attr, key in [
+        ("Model", "title"),
+        ("Backdrop", "background"),
+        ("Symbol", "symbol"),
+    ]:
+        # Ключ, потом до 2 тегов, потом значение
+        pat = (
+            rf'>{attr}<[^>]*>(.{{0,200}}?)<'
+            if False
+            else rf'{attr}\s*</[^>]+>\s*<[^>]*>([^<]{{1,60}})<'
+        )
+        m = re_mod.search(pat, html, re_mod.IGNORECASE)
+        if m:
+            val = html_lib.unescape(m.group(1)).strip()
+            if val and not result.get(key):
+                result[key] = val
+                if key == "title":
+                    result["model"] = val
+                    if not result["collection"]:
+                        result["collection"] = val
+
+    # ── 5) Фолбэк: ищем более свободно (в одном теге)
+    if not result.get("background"):
+        m = re_mod.search(
+            r'Backdrop[^A-Za-z0-9]{1,10}([A-Za-z][A-Za-z0-9 \t]{1,25})',
+            html,
+        )
+        if m:
+            result["background"] = m.group(1).strip()
+
+    if not result.get("symbol"):
+        m = re_mod.search(
+            r'Symbol[^A-Za-z0-9]{1,10}([A-Za-z][A-Za-z0-9 \t]{1,25})',
+            html,
+        )
+        if m:
+            result["symbol"] = m.group(1).strip()
+
+    # ── 6) Коллекция = модель (обычно так и есть)
+    if result["title"] and not result["collection"]:
+        result["collection"] = result["title"]
+
+    logging.info(f"[fetch_nft_metadata] slug={slug} -> {result}")
+    return result
+
+
 async def run_bot():
     global bot_instance
     bot_instance = Bot(
@@ -181,6 +321,30 @@ async def api_whoami(x_telegram_init_data: str = Header(default="")):
         "debug": DEBUG,
         "bot_token_len": len(BOT_TOKEN),
     }
+
+
+# ═══════════════════════════════════════════════════════════════
+#  НОВОЕ: эндпоинт для подтягивания метаданных NFT
+# ═══════════════════════════════════════════════════════════════
+
+@app.get("/api/nft/metadata")
+async def api_nft_metadata(url: str = ""):
+    """
+    Принимает ссылку на NFT (t.me/nft/... или fragment.com/gift/...)
+    Возвращает подтянутые с fragment.com поля:
+    title, collection, number, background, symbol,
+    preview_url, animation_url.
+    """
+    slug = database.slug_from_link(url)
+    if not slug:
+        raise HTTPException(
+            status_code=400,
+            detail="Ссылка должна быть вида https://t.me/nft/<slug>",
+        )
+    data = await fetch_nft_metadata(slug)
+    if not data:
+        raise HTTPException(status_code=502, detail="Не удалось получить данные с Fragment")
+    return data
 
 
 @app.get("/api/my-orders")
@@ -337,8 +501,8 @@ async def api_create_order(
 
 @app.post("/api/listings")
 async def api_create_listing(
-    title: str = Form(...),
-    number: str = Form(...),
+    title: str = Form(default=""),
+    number: str = Form(default=""),
     nft_link: str | None = Form(default=None),
     kind: str = Form(...),
     category: str = Form("nft"),
@@ -376,8 +540,27 @@ async def api_create_listing(
                 status_code=400,
                 detail="Ссылка должна быть вида https://t.me/nft/<slug>",
             )
+
         preview_url = f"https://nft.fragment.com/gift/{slug}.medium.jpg"
         animation_url = f"https://nft.fragment.com/gift/{slug}.lottie.json"
+
+        # ⬇ НОВОЕ: если фронт не подтянул поля — подтянем на бэкенде
+        if not title or not number or not collection:
+            meta = await fetch_nft_metadata(slug)
+            if meta:
+                title = title or (meta.get("title") or "")
+                number = number or (meta.get("number") or "")
+                collection = collection or (meta.get("collection") or "")
+                background = background or meta.get("background")
+                symbol = symbol or meta.get("symbol")
+                if meta.get("preview_url"):
+                    preview_url = meta["preview_url"]
+
+        if not title or not number:
+            raise HTTPException(
+                status_code=400,
+                detail="Не удалось подтянуть модель и номер. Заполни вручную или проверь ссылку.",
+            )
 
     owner_username = (user or {}).get("username") or f"id{(user or {}).get('id', 0)}"
     listing_id = await database.add_listing(
